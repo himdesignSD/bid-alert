@@ -1,0 +1,46 @@
+name: 나라장터 공고 알림
+
+on:
+  schedule:
+    # GitHub는 UTC 기준입니다. (한국시간 = UTC + 9시간)
+    - cron: "0 23 * * 0-4"           # 월~금 08:00 (KST)
+    - cron: "0 1,3,5,7,9 * * 1-5"    # 월~금 10·12·14·16·18:00 (KST)
+  workflow_dispatch:                 # Actions 탭에서 'Run workflow'로 바로 실행
+
+permissions:
+  contents: write                    # seen.json(보낸 공고 기록) 저장용
+
+concurrency:
+  group: bid-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: 공고 조회 및 메일 발송
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        run: python bid_alert.py
+
+      - name: 보낸 공고 기록 저장
+        run: |
+          git config user.name "bid-alert-bot"
+          git config user.email "bid-alert-bot@users.noreply.github.com"
+          git add seen.json
+          git diff --cached --quiet || git commit -m "보낸 공고 기록 갱신"
+          git push
