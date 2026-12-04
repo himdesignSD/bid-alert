@@ -283,10 +283,11 @@ def dept_hits(cfg: dict, text: str, item: dict, goods: bool = False) -> dict[str
     for d in cfg["departments"]:
         if not d.get("enabled", True):
             continue
-        # 부서별 제외어(예: 제품팀의 '유지보수')가 있으면 그 부서만 뺍니다.
-        if contains_any(text, d.get("exclude_keywords")):
-            continue
         code = item_code_hit(item, d.get("item_codes"))
+        # 부서별 제외어(예: '유지보수')는 키워드로 걸린 공고만 뺍니다.
+        # 품목번호(직생 보유 품목 등)로 걸린 공고는 그대로 받습니다.
+        if not code and contains_any(text, d.get("exclude_keywords")):
+            continue
         hit = contains_any(text, d.get("goods_keywords" if goods else "keywords"))
         if code:
             nm = (cfg.get("direct_production") or {}).get(code)
