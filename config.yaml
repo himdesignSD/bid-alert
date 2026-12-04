@@ -90,5 +90,5 @@ region:
 fetch:
   first_run_hours: 24        # 처음 실행할 때 거슬러 올라가 볼 시간
   overlap_minutes: 60        # 직전 실행과 겹쳐서 조회할 시간 (누락 방지)
-  rows_per_page: 100
+  rows_per_page: 999
   max_pages: 30
