@@ -578,8 +578,10 @@ def run(args) -> int:
                 latest[no] = it
         notices[kind] = list(latest.values())
 
+    # 테스트 발송이면 이미 보낸 공고도 다시 봅니다.
+    known = {} if args.test_dept else seen["items"]
     fresh = {
-        kind: [it for it in rows if f"bid:{'-'.join(bid_key(it))}" not in seen["items"]]
+        kind: [it for it in rows if f"bid:{'-'.join(bid_key(it))}" not in known]
         for kind, rows in notices.items()
     }
     if any(fresh.values()):
@@ -614,7 +616,7 @@ def run(args) -> int:
             log(f"사전규격 {kind} {len(rows)}건")
             for it in rows:
                 k = f"pre:{pick(it, 'bfSpecRgstNo')}"
-                if k in seen["items"]:
+                if k in known:
                     continue
                 ok, note, depts = filter_pre(kind, it, cfg)
                 if args.verbose:
@@ -650,15 +652,25 @@ def run(args) -> int:
 
     mails = []
     for d in cfg["departments"]:
+        if args.test_dept and d["name"] != args.test_dept:
+            continue
         mine = [r for r in results if d["name"] in r["depts"]]
         if not mine:
             continue
         subject = f"[나라장터·{d['name']}] 새 공고 {len(mine)}건 ({now:%m/%d %H:%M})"
+        if args.test_dept:
+            subject = "[테스트] " + subject
         mails.append((recipients(d), subject, build_html(mine, now, d["name"])))
         log(f"{d['name']} 메일: {len(mine)}건")
     if mails:
         send_mails(mails)
         log(f"메일 발송 완료 ({len(mails)}통)")
+    elif args.test_dept:
+        log(f"테스트: {args.test_dept} 부서에 맞는 공고가 없어 메일을 보내지 않았습니다.")
+
+    if args.test_dept:
+        log("(테스트 발송: 보낸 공고 기록은 저장하지 않음)")
+        return 0
 
     for k in new_keys + [r["key"] for r in results]:
         seen["items"][k] = today
@@ -673,6 +685,7 @@ def main():
     p.add_argument("--dump", metavar="DIR", help="API 원본 응답 저장 폴더")
     p.add_argument("--hours", type=float, help="최근 몇 시간을 조회할지 (기본: 지난 실행 이후)")
     p.add_argument("-v", "--verbose", action="store_true", help="공고마다 통과/탈락 이유 출력")
+    p.add_argument("--test-dept", metavar="부서", help="테스트 발송: 이 부서에만, 이미 보낸 공고 포함, 기록 저장 안 함")
     sys.exit(run(p.parse_args()))
 
 
