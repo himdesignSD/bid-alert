@@ -31,11 +31,17 @@ FAKE = {
         N("S4", "급여 관리 시스템 구축", "50000000"),                   # 키워드 없음
         N("S5", "○○연구원 홍보 영상 제작 용역", "50000000"),            # 업종 불일치(방송영상독립제작사)
         N("S6", "○○ 홍보 동영상 제작", "50000000"),                     # 업종 일치(디자인)
+        N("S7", "무인민원발급기 유지보수 용역", "50000000"),             # 제품팀 제외어 → 아무 부서도 안 받음
+        N("S8", "전시 부스 유지관리 용역", "50000000"),                  # 제품팀만 빠지고 인테리어는 받음
+        N("S9", "시청 행사 홍보물 제작", "50000000"),                    # 그래픽디자인
+        N("S10", "○○ 시행사 선정 검사인력 용역", "50000000"),           # '행사'·'사인' 오탐 → 탈락
     ],
     "getBidPblancListInfoThng02": [
         N("G1", "청사 안내 사인 구매", "30000000", dtilPrdctClsfcNoNm="간판"),  # 통과
         N("G2", "사무용 의자 구매", "30000000", dtilPrdctClsfcNoNm="의자"),     # 탈락
         N("G3", "민원실 무인 키오스크 구매", "40000000", dtilPrdctClsfcNoNm="키오스크"),  # 제품
+        N("G4", "○○센터 전기설비 자재 구매", "40000000", dtilPrdctClsfcNoNm="부스덕트"),  # 물품명 제외어
+        N("G5", "○○청사 방음부스 및 펌프 구매", "40000000", dtilPrdctClsfcNoNm="급수펌프"),  # 물품명 제외어
     ],
     "getBidPblancListInfoLicenseLimit02": [
         {"bidNtceNo": "C1", "bidNtceOrd": "000", "lcnsLmtNm": "실내건축공사업/4993"},
@@ -62,11 +68,12 @@ FAKE = {
 
 # 부서별로 메일에 들어가야 할 공고 (겹치는 공고는 양쪽 모두)
 EXPECT = {
-    "인테리어": {"C1", "C6", "C8", "S1", "P1"},
+    "인테리어": {"C1", "C6", "C8", "S1", "S8", "P1"},
     "제품": {"G3"},
-    "그래픽디자인": {"C6", "S1", "S3", "S6", "G1", "P1"},
+    "그래픽디자인": {"C6", "S3", "S6", "S9", "G1"},  # S1('콘텐츠')·P1('디자인')은 키워드를 좁혀서 빠짐
 }
-ALL_IDS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "S1", "S2", "S3", "S4", "S5", "S6", "G1", "G2", "G3", "P1", "P2")
+ALL_IDS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10",
+           "G1", "G2", "G3", "G4", "G5", "P1", "P2")
 
 
 def ids_in(body: str) -> set[str]:
@@ -93,7 +100,7 @@ def main():
     os.environ["MAIL_TO_PRODUCT"] = "product@example.test"
     os.environ.pop("MAIL_TO_GRAPHIC", None)  # 비어 있으면 MAIL_TO로 가야 함
 
-    args = SimpleNamespace(dry_run=False, dump=None, hours=None, verbose=True)
+    args = SimpleNamespace(dry_run=False, dump=None, hours=None, verbose=True, test_dept=None)
     assert ba.run(args) == 0
 
     import json
@@ -110,12 +117,28 @@ def main():
     assert by_dept["인테리어"][0] == ["me@example.test"]
     assert by_dept["그래픽디자인"][0] == ["me@example.test"], "빈 비밀값 → MAIL_TO 대체 실패"
     assert "같이 받는 부서: 그래픽디자인" in by_dept["인테리어"][1]
-    assert len(seen["items"]) == 19, len(seen["items"])
+    assert len(seen["items"]) == 25, len(seen["items"])
 
     # 두 번째 실행: 이미 본 공고라 메일이 나가지 않아야 함
     sent.clear()
     assert ba.run(args) == 0
     assert not sent, "같은 공고로 메일이 다시 나감"
+
+    # 테스트 발송: 이미 본 공고라도 제품 부서에만 다시 보내고, 기록은 그대로
+    before = ba.SEEN_PATH.read_text(encoding="utf-8")
+    assert ba.run(SimpleNamespace(**{**vars(args), "test_dept": "제품"})) == 0
+    assert len(sent) == 1 and sent[0][1].startswith("[테스트] [나라장터·제품]"), sent
+    assert sent[0][0] == ["product@example.test"]
+    assert ba.SEEN_PATH.read_text(encoding="utf-8") == before, "테스트 발송이 기록을 바꿈"
+
+    # 미리보기 발송: 그래픽디자인 메일을 기본 주소(본인)로
+    sent.clear()
+    os.environ["MAIL_TO_GRAPHIC"] = "graphic@example.test"
+    assert ba.run(SimpleNamespace(**{**vars(args), "test_dept": "그래픽디자인", "test_to_me": True})) == 0
+    os.environ.pop("MAIL_TO_GRAPHIC")
+    assert len(sent) == 1 and sent[0][0] == ["me@example.test"], sent
+    assert sent[0][1].startswith("[테스트·미리보기] [나라장터·그래픽디자인]"), sent[0][1]
+    assert ba.SEEN_PATH.read_text(encoding="utf-8") == before
 
     for dept, (_, body) in by_dept.items():
         Path(__file__).with_name(f"_test_mail_{dept}.html").write_text(body, encoding="utf-8")

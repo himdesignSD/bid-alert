@@ -665,7 +665,12 @@ def run(args) -> int:
         subject = f"[나라장터·{d['name']}] 새 공고 {len(mine)}건 ({now:%m/%d %H:%M})"
         if args.test_dept:
             subject = "[테스트] " + subject
-        mails.append((recipients(d), subject, build_html(mine, now, d["name"])))
+        to = recipients(d)
+        if getattr(args, "test_to_me", False):
+            # 부서 대신 기본 주소(MAIL_TO)로 미리보기 발송
+            to = recipients({"mail_to_secret": "MAIL_TO"})
+            subject = subject.replace("[테스트] ", "[테스트·미리보기] ")
+        mails.append((to, subject, build_html(mine, now, d["name"])))
         log(f"{d['name']} 메일: {len(mine)}건")
     if mails:
         send_mails(mails)
@@ -691,6 +696,7 @@ def main():
     p.add_argument("--hours", type=float, help="최근 몇 시간을 조회할지 (기본: 지난 실행 이후)")
     p.add_argument("-v", "--verbose", action="store_true", help="공고마다 통과/탈락 이유 출력")
     p.add_argument("--test-dept", metavar="부서", help="테스트 발송: 이 부서에만, 이미 보낸 공고 포함, 기록 저장 안 함")
+    p.add_argument("--test-to-me", action="store_true", help="--test-dept와 함께: 그 부서 메일을 기본 주소(MAIL_TO)로 보냄")
     sys.exit(run(p.parse_args()))
 
 
