@@ -416,6 +416,7 @@ def send_mail(subject: str, body_html: str):
     to = [a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip()]
     host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
     port = int(os.environ.get("SMTP_PORT", "465"))
+    print("메일 계정 확인:", user.split("@")[-1] if "@" in user else "주소에 @ 없음", "/ 비밀번호", len(pw), "자", "영문만" if pw.isalpha() else "영문 외 문자 포함")
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
