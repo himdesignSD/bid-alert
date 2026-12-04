@@ -130,7 +130,7 @@ departments:
     item_codes: []
 
   - name: 그래픽디자인
-    enabled: false                   # 키워드 정리 후 true로
+    enabled: true
     mail_to_secret: MAIL_TO_GRAPHIC
     keywords:
       # 브랜딩
