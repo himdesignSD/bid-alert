@@ -33,6 +33,8 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
+          MAIL_TO_PRODUCT: ${{ secrets.MAIL_TO_PRODUCT }}
+          MAIL_TO_GRAPHIC: ${{ secrets.MAIL_TO_GRAPHIC }}
           SMTP_HOST: ${{ secrets.SMTP_HOST || 'smtp.gmail.com' }}
           SMTP_PORT: ${{ secrets.SMTP_PORT || '465' }}
         run: python bid_alert.py
