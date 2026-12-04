@@ -3,7 +3,8 @@ name: 나라장터 공고 알림
 on:
   schedule:
     # GitHub는 UTC 기준입니다. (한국시간 = UTC + 9시간)
-    - cron: "0 23 * * *"             # 매일 08:00 (KST) 하루 1회
+    # 일~목 23:00 (UTC) = 월~금 08:00 (KST). 주말 공고는 월요일 메일에 모아서 갑니다.
+    - cron: "0 23 * * 0-4"
   workflow_dispatch:                 # Actions 탭에서 'Run workflow'로 바로 실행
 
 permissions:
