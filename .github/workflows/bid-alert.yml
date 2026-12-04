@@ -37,7 +37,7 @@ jobs:
           MAIL_TO_GRAPHIC: ${{ secrets.MAIL_TO_GRAPHIC }}
           SMTP_HOST: ${{ secrets.SMTP_HOST || 'smtp.gmail.com' }}
           SMTP_PORT: ${{ secrets.SMTP_PORT || '465' }}
-        run: python bid_alert.py
+        run: python bid_alert.py ${{ vars.BID_ALERT_ARGS }}
 
       - name: 보낸 공고 기록 저장
         run: |
