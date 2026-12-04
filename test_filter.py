@@ -16,7 +16,10 @@ N = lambda no, name, price="", ord_="000", **kw: {  # noqa: E731
 FAKE = {
     "getBidPblancListInfoCnstwk02": [
         N("C1", "○○청사 사무실 인테리어 공사", "300000000"),          # 통과
-        N("C2", "○○센터 리모델링 공사", "900000000"),                 # 금액 초과
+        N("C2", "○○센터 리모델링 공사", "1500000000"),                # 금액 초과 (상한 13.58억)
+        N("C6", "○○청사 안내 사인물 설치공사", "100000000"),          # 면허 일치 + '사인' → 인테리어·그래픽 둘 다
+        N("C7", "대구○○초 실내건축공사", "100000000", cnstrtsiteRgnNm="대구광역시"),  # 지역정보 없음 + 현장 대구 → 탈락
+        N("C8", "서울○○초 실내건축공사", "100000000", cnstrtsiteRgnNm="서울특별시 강남구"),  # 현장 서울 → 통과
         N("C3", "○○도로 포장 공사", "100000000"),                      # 제외어
         N("C4", "○○학교 전기설비 공사", "100000000"),                  # 면허 불일치(전기공사업)
         N("C5", "○○ 부산 지사 실내 개선공사", "200000000"),           # 지역제한(부산)
@@ -26,16 +29,23 @@ FAKE = {
         N("S2", "청사 청소 용역", "50000000"),                          # 제외어
         N("S3", "정보시스템 유지관리", "50000000", pubPrcrmntClsfcNo="82141502"),  # 품목번호 통과
         N("S4", "급여 관리 시스템 구축", "50000000"),                   # 키워드 없음
+        N("S5", "○○연구원 홍보 영상 제작 용역", "50000000"),            # 업종 불일치(방송영상독립제작사)
+        N("S6", "○○ 홍보 동영상 제작", "50000000"),                     # 업종 일치(디자인)
     ],
     "getBidPblancListInfoThng02": [
         N("G1", "청사 안내 사인 구매", "30000000", dtilPrdctClsfcNoNm="간판"),  # 통과
         N("G2", "사무용 의자 구매", "30000000", dtilPrdctClsfcNoNm="의자"),     # 탈락
+        N("G3", "민원실 무인 키오스크 구매", "40000000", dtilPrdctClsfcNoNm="키오스크"),  # 제품
     ],
     "getBidPblancListInfoLicenseLimit02": [
         {"bidNtceNo": "C1", "bidNtceOrd": "000", "lcnsLmtNm": "실내건축공사업/4993"},
         {"bidNtceNo": "C2", "bidNtceOrd": "000", "lcnsLmtNm": "실내건축공사업/4993"},
         {"bidNtceNo": "C4", "bidNtceOrd": "000", "lcnsLmtNm": "전기공사업/0036"},
         {"bidNtceNo": "C5", "bidNtceOrd": "000", "lcnsLmtNm": "실내건축공사업/4993"},
+        {"bidNtceNo": "C6", "bidNtceOrd": "000", "lcnsLmtNm": "실내건축공사업/4993"},
+        {"bidNtceNo": "S5", "bidNtceOrd": "000", "lcnsLmtNm": "방송영상독립제작사/3230"},
+        {"bidNtceNo": "S5", "bidNtceOrd": "000", "lcnsLmtNm": "비디오물제작업/3244"},
+        {"bidNtceNo": "S6", "bidNtceOrd": "000", "lcnsLmtNm": "산업디자인전문회사(시각디자인)/4441"},
     ],
     "getBidPblancListInfoPrtcptPsblRgn02": [
         {"bidNtceNo": "C5", "bidNtceOrd": "000", "prtcptPsblRgnNm": "부산광역시"},
@@ -50,38 +60,68 @@ FAKE = {
     "getPublicPrcureThngInfoThng": [],
 }
 
-EXPECT_PASS = {"bid:C1-000", "bid:S1-000", "bid:S3-000", "bid:G1-000", "pre:P1"}
+# 부서별로 메일에 들어가야 할 공고 (겹치는 공고는 양쪽 모두)
+EXPECT = {
+    "인테리어": {"C1", "C6", "C8", "S1", "P1"},
+    "제품": {"G3"},
+    "그래픽디자인": {"C6", "S1", "S3", "S6", "G1", "P1"},
+}
+ALL_IDS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "S1", "S2", "S3", "S4", "S5", "S6", "G1", "G2", "G3", "P1", "P2")
+
+
+def ids_in(body: str) -> set[str]:
+    return {i for i in ALL_IDS if f"example.test/{i}\"" in body or f">{i}<" in body or f">{i}-000<" in body}
 
 
 def main():
-    captured = {}
+    sent = []
+    # 실제 설정에서 꺼 둔 부서도 테스트에서는 모두 켭니다.
+    import yaml
+    cfg = yaml.safe_load(ba.CONFIG_PATH.read_text(encoding="utf-8"))
+    for d in cfg["departments"]:
+        d["enabled"] = True
+    ba.CONFIG_PATH = Path(__file__).with_name("_test_config.yaml")
+    ba.CONFIG_PATH.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    assert ba.short_dt("2026-12-15 10:00:00") == "12/15" and ba.short_dt("202604201000") == "4/20"
+
     ba.Api.fetch = lambda self, bases, op, params: FAKE[op]
-    ba.send_mail = lambda subject, body: captured.update(subject=subject, body=body)
+    ba.send_mails = lambda mails: sent.extend(mails)
     ba.SEEN_PATH = Path(__file__).with_name("_test_seen.json")
     ba.SEEN_PATH.unlink(missing_ok=True)
     os.environ.setdefault("DATA_GO_KR_KEY", "test")
+    os.environ["MAIL_TO"] = "me@example.test"
+    os.environ["MAIL_TO_PRODUCT"] = "product@example.test"
+    os.environ.pop("MAIL_TO_GRAPHIC", None)  # 비어 있으면 MAIL_TO로 가야 함
 
     args = SimpleNamespace(dry_run=False, dump=None, hours=None, verbose=True)
     assert ba.run(args) == 0
 
     import json
     seen = json.loads(ba.SEEN_PATH.read_text(encoding="utf-8"))
-    body = captured["body"]
-    got = {k for k in EXPECT_PASS if k.split(":")[1].split("-")[0] in body}
-    assert got == EXPECT_PASS, f"통과해야 할 공고 누락: {EXPECT_PASS - got}"
-    for bad in ("C2", "C3", "C4", "C5", "S2", "S4", "G2", "P2"):
-        assert f"example.test/{bad}\"" not in body and f">{bad}<" not in body, f"{bad}가 메일에 들어감"
-    assert len(seen["items"]) == 13, len(seen["items"])
+    by_dept = {}
+    for to, subject, body in sent:
+        dept = subject.split("·")[1].split("]")[0]
+        by_dept[dept] = (to, body)
+    assert set(by_dept) == set(EXPECT), by_dept.keys()
+    for dept, want in EXPECT.items():
+        got = ids_in(by_dept[dept][1])
+        assert got == want, f"{dept}: 기대 {sorted(want)} / 실제 {sorted(got)}"
+    assert by_dept["제품"][0] == ["product@example.test"]
+    assert by_dept["인테리어"][0] == ["me@example.test"]
+    assert by_dept["그래픽디자인"][0] == ["me@example.test"], "빈 비밀값 → MAIL_TO 대체 실패"
+    assert "같이 받는 부서: 그래픽디자인" in by_dept["인테리어"][1]
+    assert len(seen["items"]) == 19, len(seen["items"])
 
     # 두 번째 실행: 이미 본 공고라 메일이 나가지 않아야 함
-    captured.clear()
+    sent.clear()
     assert ba.run(args) == 0
-    assert not captured, "같은 공고로 메일이 다시 나감"
+    assert not sent, "같은 공고로 메일이 다시 나감"
 
-    out = Path(__file__).with_name("_test_mail.html")
-    out.write_text(body, encoding="utf-8")
+    for dept, (_, body) in by_dept.items():
+        Path(__file__).with_name(f"_test_mail_{dept}.html").write_text(body, encoding="utf-8")
     ba.SEEN_PATH.unlink()
-    print(f"\n모든 테스트 통과. 메일 미리보기: {out.name}")
+    ba.CONFIG_PATH.unlink()
+    print("\n모든 테스트 통과. 메일 미리보기: _test_mail_<부서>.html")
 
 
 if __name__ == "__main__":

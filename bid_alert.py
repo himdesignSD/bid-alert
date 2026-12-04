@@ -100,8 +100,15 @@ def won(v) -> str:
 
 
 def short_dt(v) -> str:
-    s = str(v or "").strip()
-    return s[:16] if s else "-"
+    """'2026-12-15 10:00:00' → '12/15'"""
+    s = str(v or "").strip().replace("/", "-").replace(".", "-")
+    if s[:8].isdigit():  # 202612151000 형식
+        s = f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    try:
+        d = dt.datetime.strptime(s[:10], "%Y-%m-%d")
+        return f"{d.month}/{d.day}"
+    except ValueError:
+        return s[:10] if s else "-"
 
 
 def contains_any(text: str, words) -> str | None:
@@ -270,18 +277,43 @@ def item_code_hit(item: dict, codes) -> str | None:
     return None
 
 
+def dept_hits(cfg: dict, text: str, item: dict, goods: bool = False) -> dict[str, str]:
+    """부서별로 걸린 이유 {부서이름: 이유}. 아무 부서도 안 걸리면 빈 dict."""
+    out: dict[str, str] = {}
+    for d in cfg["departments"]:
+        if not d.get("enabled", True):
+            continue
+        code = item_code_hit(item, d.get("item_codes"))
+        hit = contains_any(text, d.get("goods_keywords" if goods else "keywords"))
+        if code:
+            nm = (cfg.get("direct_production") or {}).get(code)
+            out[d["name"]] = f"직생 보유: {nm}" if nm else f"품목 {code}"
+        elif hit:
+            out[d["name"]] = f"'{hit}'"
+    return out
+
+
 def filter_bid(kind: str, item: dict, cfg: dict, licenses: dict, regions: dict):
-    """조건에 맞으면 (True, 비고) / 아니면 (False, 이유)"""
+    """조건에 맞으면 (True, 공통비고, {부서: 이유}) / 아니면 (False, 이유, {})"""
     name = str(pick(item, "bidNtceNm"))
     key = bid_key(item)
 
     bad = contains_any(name, cfg["exclude_keywords"])
     if bad:
-        return False, f"제외어 '{bad}'"
+        return False, f"제외어 '{bad}'", {}
 
-    ok, region_note = region_ok(key, regions, cfg["region"]["allowed"])
+    allowed = cfg["region"]["allowed"]
+    ok, region_note = region_ok(key, regions, allowed)
     if not ok:
-        return False, region_note
+        return False, region_note, {}
+    if kind == "공사" and not region_note and cfg["region"].get("guess_from_site", True):
+        # API에 참가가능지역이 안 올라온 공사는 공고문 첨부파일에만 지역제한이 있는 경우가 많습니다.
+        # 소규모 공사는 대부분 공사현장 지역으로 제한되므로, 현장이 허용 지역 밖이면 뺍니다.
+        site = str(pick(item, "cnstrtsiteRgnNm", "cnstrtSiteRgnNm", "cnstwkSiteRgnNm"))
+        if site and not contains_any(site, allowed):
+            return False, f"공사현장 {site} (지역제한 추정)", {}
+        if site:
+            region_note = f"공사현장: {site}"
 
     notes = [region_note] if region_note else []
     amount = to_int(pick(item, "presmptPrce", "asignBdgtAmt", "bdgtAmt"))
@@ -289,58 +321,83 @@ def filter_bid(kind: str, item: dict, cfg: dict, licenses: dict, regions: dict):
     if kind == "공사":
         c = cfg["construction"]
         lic = licenses.get(key)
+        hits = dept_hits(cfg, name, item)
         if lic:
             joined = ", ".join(lic)
             if not contains_any(joined, c["licenses"]):
-                return False, f"면허 불일치: {joined[:60]}"
+                return False, f"면허 불일치: {joined[:60]}", {}
             notes.append(f"면허: {joined[:60]}")
+            for d in cfg["departments"]:
+                if d.get("construction_license") and d.get("enabled", True):
+                    hits.setdefault(d["name"], "면허 일치")
         else:
             if not c.get("use_keywords_when_no_license"):
-                return False, "면허정보 없음"
-            hit = contains_any(name, cfg["include_keywords"])
-            if not hit:
-                return False, "면허정보 없음 + 키워드 없음"
-            notes.append(f"면허정보 없음·키워드 '{hit}'")
+                return False, "면허정보 없음", {}
+            if not hits:
+                return False, "면허정보 없음 + 키워드 없음", {}
+            notes.append("면허정보 없음")
         limit = c.get("max_amount")
-    elif kind == "용역":
-        hit = contains_any(name, cfg["include_keywords"])
-        code = item_code_hit(item, cfg.get("item_codes"))
-        if not (hit or code):
-            return False, "키워드 없음"
-        notes.append(f"품목 {code}" if code else f"키워드 '{hit}'")
-        limit = cfg["service"].get("max_amount")
-    else:  # 물품
-        prod = str(pick(item, "dtilPrdctClsfcNoNm", "prdctClsfcNoNm", "dtilPrdctClsfcNm"))
-        hit = contains_any(prod + " " + name, cfg["goods"]["keywords"])
-        code = item_code_hit(item, cfg.get("item_codes"))
-        if not (hit or code):
-            return False, "간판·안내판 아님"
-        notes.append(f"품목 {code}" if code else f"'{hit}'")
-        limit = cfg["goods"].get("max_amount")
+    else:
+        if kind == "용역":
+            hits = dept_hits(cfg, name, item)
+            if not hits:
+                return False, "키워드 없음", {}
+            limit = cfg["service"].get("max_amount")
+        else:  # 물품
+            prod = str(pick(item, "dtilPrdctClsfcNoNm", "prdctClsfcNoNm", "dtilPrdctClsfcNm"))
+            hits = dept_hits(cfg, prod + " " + name, item, goods=True)
+            if not hits:
+                return False, "물품 키워드 없음", {}
+            limit = cfg["goods"].get("max_amount")
+        sec = cfg["service" if kind == "용역" else "goods"]
+        if sec.get("only_direct_production") and not item_code_hit(item, list(cfg.get("direct_production") or {})):
+            return False, "직생 보유 품목 아님", {}
+        # 업종 제한(예: 방송영상독립제작사/3230)이 걸린 공고는 회사 보유 업종이 있어야 받습니다.
+        lic = licenses.get(key)
+        if lic:
+            joined = ", ".join(lic)
+            if not contains_any(joined, cfg.get("company_licenses")):
+                return False, f"업종 불일치: {joined[:60]}", {}
+            notes.append(f"업종: {joined[:60]}")
+        else:
+            notes.append("업종제한 정보 없음")
 
     if limit and amount and amount > limit:
-        return False, f"금액 초과 {won(amount)}"
+        return False, f"금액 초과 {won(amount)}", {}
     if amount is None:
         notes.append("금액 미기재")
-    return True, " / ".join(notes)
+    return True, " / ".join(notes), hits
 
 
 def filter_pre(kind: str, item: dict, cfg: dict):
     name = str(pick(item, "prdctClsfcNoNm", "bsnsNm", "bidNtceNm"))
     bad = contains_any(name, cfg["exclude_keywords"])
     if bad:
-        return False, f"제외어 '{bad}'"
-    words = cfg["goods"]["keywords"] if kind == "물품" else cfg["include_keywords"]
-    hit = contains_any(name, words)
-    code = item_code_hit(item, cfg.get("item_codes"))
-    if not (hit or code):
-        return False, "키워드 없음"
+        return False, f"제외어 '{bad}'", {}
+    hits = dept_hits(cfg, name, item, goods=(kind == "물품"))
+    if not hits:
+        return False, "키워드 없음", {}
     amount = to_int(pick(item, "asignBdgtAmt"))
     if kind == "공사":
         limit = cfg["construction"].get("max_amount")
         if limit and amount and amount > limit:
-            return False, f"금액 초과 {won(amount)}"
-    return True, f"품목 {code}" if code else f"키워드 '{hit}'"
+            return False, f"금액 초과 {won(amount)}", {}
+    return True, "", hits
+
+
+def describe(r: dict, dept: str | None = None) -> str:
+    """메일·로그용 비고: 이 부서에 걸린 이유 + 공통 비고 + 같이 받는 부서"""
+    parts = []
+    if dept:
+        parts.append(r["depts"][dept])
+        others = [d for d in r["depts"] if d != dept]
+        if others:
+            parts.append("같이 받는 부서: " + ", ".join(others))
+    else:
+        parts.append(" · ".join(f"{d} {why}" for d, why in r["depts"].items()))
+    if r["note"]:
+        parts.append(r["note"])
+    return " / ".join(parts)
 
 
 # ───────────────────────── 메일 ─────────────────────────
@@ -350,7 +407,10 @@ def notice_link(item: dict) -> str:
     return url or "https://www.g2b.go.kr"
 
 
-def build_rows(results: list[dict]) -> str:
+NOWRAP = "white-space:nowrap"  # 줄바꿈 금지 (구분·금액·날짜가 세로로 꺾이지 않게)
+
+
+def build_rows(results: list[dict], dept: str | None = None) -> str:
     rows = []
     for r in results:
         it = r["item"]
@@ -372,23 +432,25 @@ def build_rows(results: list[dict]) -> str:
             no = f"{pick(it, 'bidNtceNo')}-{pick(it, 'bidNtceOrd', default='000')}"
         rows.append(
             "<tr>"
-            f"<td>{html.escape(r['kind'])}</td>"
+            f"<td style='{NOWRAP};text-align:center'>{html.escape(r['kind'])}</td>"
             f"<td><a href=\"{html.escape(str(link))}\">{html.escape(str(title))}</a>"
             f"<br><small style='color:#888'>{html.escape(str(no))}</small></td>"
-            f"<td>{html.escape(str(org))}</td>"
-            f"<td style='text-align:right'>{amount}</td>"
-            f"<td>{date1}</td><td><b>{date2}</b></td>"
-            f"<td><small>{html.escape(r['note'])}</small></td>"
+            f"<td style='text-align:center'>{html.escape(str(org))}</td>"
+            f"<td style='{NOWRAP};text-align:right'>{amount}</td>"
+            f"<td style='{NOWRAP};text-align:center'>{date1}</td>"
+            f"<td style='{NOWRAP};text-align:center'><b>{date2}</b></td>"
+            f"<td><small>{html.escape(describe(r, dept))}</small></td>"
             "</tr>"
         )
     return "\n".join(rows)
 
 
-def build_html(results: list[dict], now: dt.datetime) -> str:
-    th = "style='background:#f2f2f2;padding:6px;border:1px solid #ddd'"
+def build_html(results: list[dict], now: dt.datetime, dept: str | None = None) -> str:
+    th = "style='background:#f2f2f2;padding:6px;border:1px solid #ddd;white-space:nowrap'"
+    title = f"[{dept}] " if dept else ""
     parts = [
         "<div style='font-family:Malgun Gothic,sans-serif;font-size:13px'>",
-        f"<h3>나라장터 새 공고 {len(results)}건 <small style='color:#888'>"
+        f"<h3>{title}나라장터 새 공고 {len(results)}건 <small style='color:#888'>"
         f"({now:%Y-%m-%d %H:%M} 기준)</small></h3>",
     ]
     for section, date_label in (("입찰공고", "입찰마감"), ("사전규격", "의견마감")):
@@ -401,7 +463,7 @@ def build_html(results: list[dict], now: dt.datetime) -> str:
             f"<tr><th {th}>구분</th><th {th}>공고명</th><th {th}>수요기관</th>"
             f"<th {th}>금액</th><th {th}>게시일</th><th {th}>{date_label}</th>"
             f"<th {th}>비고</th></tr>"
-            + build_rows(sec) + "</table>"
+            + build_rows(sec, dept) + "</table>"
         )
     parts.append(
         "<p style='color:#888;font-size:11px'>금액: 입찰공고는 추정가격(없으면 배정예산), "
@@ -410,29 +472,36 @@ def build_html(results: list[dict], now: dt.datetime) -> str:
     return "\n".join(parts)
 
 
-def send_mail(subject: str, body_html: str):
-    user = os.environ["SMTP_USER"].strip()
-    pw = "".join(os.environ["SMTP_PASSWORD"].split())
-    to = [a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip()]
-    host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-    port = int(os.environ.get("SMTP_PORT", "465"))
-    print("메일 계정 확인:", user.split("@")[-1] if "@" in user else "주소에 @ 없음", "/ 비밀번호", len(pw), "자", "영문만" if pw.isalpha() else "영문 외 문자 포함")
+def recipients(dept: dict) -> list[str]:
+    """부서 비밀값(예: MAIL_TO_PRODUCT)이 비어 있으면 기본 MAIL_TO로 보냅니다."""
+    raw = os.environ.get(dept.get("mail_to_secret") or "MAIL_TO") or ""
+    if not raw.strip():
+        log(f"  ({dept['name']}: {dept.get('mail_to_secret')} 비어 있음 → MAIL_TO로 보냄)")
+        raw = os.environ.get("MAIL_TO", "")
+    return [a.strip() for a in raw.split(",") if a.strip()]
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = user
-    msg["To"] = ", ".join(to)
-    msg.attach(MIMEText(body_html, "html", "utf-8"))
+
+def send_mails(mails: list[tuple[list[str], str, str]]):
+    """[(받는사람들, 제목, 본문HTML), ...] 을 한 번 로그인해서 모두 보냅니다."""
+    user = os.environ["SMTP_USER"].strip()
+    pw = "".join(os.environ["SMTP_PASSWORD"].split())  # 붙여넣기로 섞인 공백·줄바꿈 제거
+    host = os.environ.get("SMTP_HOST") or "smtp.gmail.com"  # 빈 값이어도 기본값 사용
+    port = int(os.environ.get("SMTP_PORT") or "465")
 
     ctx = ssl.create_default_context()
     if port == 465:
-        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=30) as s:
-            s.login(user, pw)
-            s.sendmail(user, to, msg.as_string())
+        s = smtplib.SMTP_SSL(host, port, context=ctx, timeout=30)
     else:
-        with smtplib.SMTP(host, port, timeout=30) as s:
-            s.starttls(context=ctx)
-            s.login(user, pw)
+        s = smtplib.SMTP(host, port, timeout=30)
+        s.starttls(context=ctx)
+    with s:
+        s.login(user, pw)
+        for to, subject, body_html in mails:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = user
+            msg["To"] = ", ".join(to)
+            msg.attach(MIMEText(body_html, "html", "utf-8"))
             s.sendmail(user, to, msg.as_string())
 
 
@@ -496,6 +565,9 @@ def run(args) -> int:
             rows = get(BID_BASES, op, {"inqryDiv": 1, **window})
             notices[kind] = rows or []
             log(f"{kind} 공고 {len(notices[kind])}건")
+            if kind == "공사" and rows:  # 지역 관련 필드 확인용
+                rgn = sorted({k for r in rows for k, v in r.items() if "gn" in k.lower() and v})
+                log(f"  공사 지역 관련 필드: {', '.join(rgn) or '없음'}")
 
     # 같은 공고번호의 차수(정정공고)가 여러 개 오면 마지막 차수만 남깁니다.
     for kind, rows in notices.items():
@@ -522,11 +594,12 @@ def run(args) -> int:
     for kind, rows in fresh.items():
         for it in rows:
             k = f"bid:{'-'.join(bid_key(it))}"
-            ok, note = filter_bid(kind, it, cfg, licenses, regions)
+            ok, note, depts = filter_bid(kind, it, cfg, licenses, regions)
             if args.verbose:
-                log(f"  [{'O' if ok else 'x'}] {kind} {pick(it, 'bidNtceNm')[:50]} ← {note}")
+                log(f"  [{'O' if ok else 'x'}] {kind} {pick(it, 'bidNtceNm')[:50]} ← {note} {depts or ''}")
             if ok:
-                results.append({"section": "입찰공고", "kind": kind, "item": it, "note": note, "key": k})
+                results.append({"section": "입찰공고", "kind": kind, "item": it, "note": note,
+                                "depts": depts, "key": k})
             else:
                 new_keys.append(k)
 
@@ -543,11 +616,12 @@ def run(args) -> int:
                 k = f"pre:{pick(it, 'bfSpecRgstNo')}"
                 if k in seen["items"]:
                     continue
-                ok, note = filter_pre(kind, it, cfg)
+                ok, note, depts = filter_pre(kind, it, cfg)
                 if args.verbose:
-                    log(f"  [{'O' if ok else 'x'}] 사전 {kind} {str(pick(it, 'prdctClsfcNoNm'))[:50]} ← {note}")
+                    log(f"  [{'O' if ok else 'x'}] 사전 {kind} {str(pick(it, 'prdctClsfcNoNm'))[:50]} ← {note} {depts or ''}")
                 if ok:
-                    results.append({"section": "사전규격", "kind": kind, "item": it, "note": note, "key": k})
+                    results.append({"section": "사전규격", "kind": kind, "item": it, "note": note,
+                                    "depts": depts, "key": k})
                 else:
                     new_keys.append(k)
 
@@ -562,7 +636,7 @@ def run(args) -> int:
     log(f"API 호출 {api.calls}회 / 조건에 맞는 새 공고 {len(results)}건")
     for r in results:
         title = pick(r["item"], "bidNtceNm", "prdctClsfcNoNm")
-        log(f"  - [{r['section']}·{r['kind']}] {title}  ({r['note']})")
+        log(f"  - [{r['section']}·{r['kind']}] {title}  ({describe(r)})")
 
     if ok_calls == 0:
         log("모든 API 호출이 실패했습니다. 인증키·서비스 주소를 확인하세요.")
@@ -574,10 +648,17 @@ def run(args) -> int:
         log("(dry-run: 메일 발송·기록 저장 안 함)")
         return 0
 
-    if results:
-        subject = f"[나라장터] 새 공고 {len(results)}건 ({now:%m/%d %H:%M})"
-        send_mail(subject, build_html(results, now))
-        log("메일 발송 완료")
+    mails = []
+    for d in cfg["departments"]:
+        mine = [r for r in results if d["name"] in r["depts"]]
+        if not mine:
+            continue
+        subject = f"[나라장터·{d['name']}] 새 공고 {len(mine)}건 ({now:%m/%d %H:%M})"
+        mails.append((recipients(d), subject, build_html(mine, now, d["name"])))
+        log(f"{d['name']} 메일: {len(mine)}건")
+    if mails:
+        send_mails(mails)
+        log(f"메일 발송 완료 ({len(mails)}통)")
 
     for k in new_keys + [r["key"] for r in results]:
         seen["items"][k] = today
