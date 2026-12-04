@@ -1,0 +1,6 @@
+raw/
+_test_*
+__pycache__/
+.env
+*.pdf
+*.jpg
