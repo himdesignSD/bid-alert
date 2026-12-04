@@ -411,8 +411,8 @@ def build_html(results: list[dict], now: dt.datetime) -> str:
 
 
 def send_mail(subject: str, body_html: str):
-    user = os.environ["SMTP_USER"]
-    pw = os.environ["SMTP_PASSWORD"]
+    user = os.environ["SMTP_USER"].strip()
+    pw = "".join(os.environ["SMTP_PASSWORD"].split())
     to = [a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip()]
     host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
     port = int(os.environ.get("SMTP_PORT", "465"))
