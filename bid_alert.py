@@ -382,6 +382,12 @@ def filter_pre(kind: str, item: dict, cfg: dict):
     hits = dept_hits(cfg, name, item, goods=(kind == "물품"))
     if not hits:
         return False, "키워드 없음", {}
+    # 사전규격에는 지역 정보가 없어서 기관명으로 판단합니다. (예: '서울특별시 서초구')
+    must = (cfg.get("pre_spec") or {}).get("agency_must_contain")
+    if must:
+        orgs = f"{item.get('rlDminsttNm') or ''} {item.get('orderInsttNm') or ''}"
+        if not contains_any(orgs, must):
+            return False, f"기관 지역 아님: {orgs.strip()[:40]}", {}
     amount = to_int(pick(item, "asignBdgtAmt"))
     if kind == "공사":
         limit = cfg["construction"].get("max_amount")
