@@ -283,6 +283,9 @@ def dept_hits(cfg: dict, text: str, item: dict, goods: bool = False) -> dict[str
     for d in cfg["departments"]:
         if not d.get("enabled", True):
             continue
+        # 부서별 제외어(예: 제품팀의 '유지보수')가 있으면 그 부서만 뺍니다.
+        if contains_any(text, d.get("exclude_keywords")):
+            continue
         code = item_code_hit(item, d.get("item_codes"))
         hit = contains_any(text, d.get("goods_keywords" if goods else "keywords"))
         if code:
@@ -297,8 +300,10 @@ def filter_bid(kind: str, item: dict, cfg: dict, licenses: dict, regions: dict):
     """조건에 맞으면 (True, 공통비고, {부서: 이유}) / 아니면 (False, 이유, {})"""
     name = str(pick(item, "bidNtceNm"))
     key = bid_key(item)
+    # 물품은 물품명(예: '부스덕트', '급수펌프')에도 제외어를 적용합니다.
+    prod = str(pick(item, "dtilPrdctClsfcNoNm", "prdctClsfcNoNm", "dtilPrdctClsfcNm")) if kind == "물품" else ""
 
-    bad = contains_any(name, cfg["exclude_keywords"])
+    bad = contains_any(prod + " " + name, cfg["exclude_keywords"])
     if bad:
         return False, f"제외어 '{bad}'", {}
 
@@ -344,7 +349,6 @@ def filter_bid(kind: str, item: dict, cfg: dict, licenses: dict, regions: dict):
                 return False, "키워드 없음", {}
             limit = cfg["service"].get("max_amount")
         else:  # 물품
-            prod = str(pick(item, "dtilPrdctClsfcNoNm", "prdctClsfcNoNm", "dtilPrdctClsfcNm"))
             hits = dept_hits(cfg, prod + " " + name, item, goods=True)
             if not hits:
                 return False, "물품 키워드 없음", {}
