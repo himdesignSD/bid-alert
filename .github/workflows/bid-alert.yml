@@ -4,7 +4,7 @@ on:
   schedule:
     # GitHub는 UTC 기준입니다. (한국시간 = UTC + 9시간)
     # 월~금 07:43, 08:43 (KST) 두 번. GitHub가 정각 예약을 자주 건너뛰어서
-    # 정각을 피하고 두 번 겁니다. 이미 보낸 공고는 다시 안 보내므로 메일이 겹치지 않습니다.
+    # 정각을 피하고 두 번 겁니다. 하루 1회만 발송하므로 두 번째는 자동으로 건너뜁니다.
     # (UTC 기준: 일~목 22:43, 23:43. 주말 공고는 월요일 메일에 모아서 갑니다)
     - cron: "43 22 * * 0-4"
     - cron: "43 23 * * 0-4"
@@ -24,13 +24,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 하루 1회만 발송: GitHub 예약이 8~9시간씩 늦게 도는 일이 잦아서(오후 4~5시),
+      # 오늘(KST) 이미 보냈으면 예약 실행은 건너뜀. 수동 실행(Run workflow)은 항상 실행.
+      - name: 오늘 이미 보냈는지 확인
+        id: guard
+        run: |
+          today=$(TZ=Asia/Seoul date +%F)
+          echo "today=$today" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(cat last_run.txt 2>/dev/null)" = "$today" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "오늘($today) 이미 발송함 → 건너뜀"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: "3.12"
 
       - run: pip install -r requirements.txt
+        if: steps.guard.outputs.skip != 'true'
 
       - name: 공고 조회 및 메일 발송
+        if: steps.guard.outputs.skip != 'true'
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
@@ -43,9 +60,11 @@ jobs:
         run: python bid_alert.py ${{ vars.BID_ALERT_ARGS }}
 
       - name: 보낸 공고 기록 저장
+        if: steps.guard.outputs.skip != 'true'
         run: |
+          echo "${{ steps.guard.outputs.today }}" > last_run.txt
           git config user.name "bid-alert-bot"
           git config user.email "bid-alert-bot@users.noreply.github.com"
-          git add seen.json
+          git add seen.json last_run.txt
           git diff --cached --quiet || git commit -m "보낸 공고 기록 갱신"
           git pull --rebase && git push
