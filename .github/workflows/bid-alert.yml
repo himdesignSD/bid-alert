@@ -4,11 +4,16 @@ on:
   schedule:
     # GitHub는 UTC 기준입니다. (한국시간 = UTC + 9시간)
     # 월~금 07:43, 08:43 (KST) 두 번. GitHub가 정각 예약을 자주 건너뛰어서
-    # 정각을 피하고 두 번 겁니다. 하루 1회만 발송하므로 두 번째는 자동으로 건너뜁니다.
+    # 정각을 피하고 두 번 겁니다. 아침 1회만 발송하므로 두 번째·오후 실행은 자동으로 건너뜁니다.
     # (UTC 기준: 일~목 22:43, 23:43. 주말 공고는 월요일 메일에 모아서 갑니다)
     - cron: "43 22 * * 0-4"
     - cron: "43 23 * * 0-4"
   workflow_dispatch:                 # Actions 탭에서 'Run workflow'로 바로 실행
+    inputs:
+      force:
+        description: "제한 무시하고 지금 발송 (평소엔 체크하지 마세요)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write                    # seen.json(보낸 공고 기록) 저장용
@@ -24,19 +29,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 하루 1회만 발송: GitHub 예약이 8~9시간씩 늦게 도는 일이 잦아서(오후 4~5시),
-      # 오늘(KST) 이미 보냈으면 예약 실행은 건너뜀. 수동 실행(Run workflow)은 항상 실행.
-      - name: 오늘 이미 보냈는지 확인
+      # 아침 1회만 발송 (예약·수동 실행 모두 적용):
+      #  - 오늘(KST) 이미 보냈으면 건너뜀
+      #  - 정오(12시, KST) 이후면 건너뜀 → GitHub 예약이 오후로 밀려 돌아도 메일 안 감
+      #    (못 보낸 공고는 다음 날 아침 메일에 함께 감)
+      #  - Run workflow에서 force를 체크한 경우에만 제한 무시
+      - name: 아침 1회 제한 확인
         id: guard
         run: |
           today=$(TZ=Asia/Seoul date +%F)
+          hour=$(TZ=Asia/Seoul date +%-H)
           echo "today=$today" >> "$GITHUB_OUTPUT"
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(cat last_run.txt 2>/dev/null)" = "$today" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "오늘($today) 이미 발송함 → 건너뜀"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+          skip=false
+          if [ "${{ inputs.force }}" != "true" ]; then
+            if [ "$(cat last_run.txt 2>/dev/null)" = "$today" ]; then
+              skip=true; echo "오늘($today) 이미 발송함 → 건너뜀"
+            elif [ "$hour" -ge 12 ]; then
+              skip=true; echo "지금 ${hour}시(KST): 오전이 아니라 건너뜀 → 다음 날 아침에 발송"
+            fi
           fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@v5
         if: steps.guard.outputs.skip != 'true'
