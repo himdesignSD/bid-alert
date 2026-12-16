@@ -6,6 +6,9 @@ on:
     # 처음 도는 1번(보통 08:13)만 메일을 보내게 합니다. 나머지는 8초 만에 건너뜀.
     # (2026-12-14 공개 저장소로 전환: 비공개일 땐 예약이 8~13시간씩 밀렸음)
     - cron: "13 * * * *"
+  push:                              # 클라우드 예약 작업(평일 08:30 KST)이 trigger.txt를 고쳐 올리면 바로 실행
+    branches: ["**"]                 # 클라우드 작업은 claude/bid-alert-trigger 브랜치에 올림
+    paths: [trigger.txt]
   workflow_dispatch:                 # Actions 탭에서 'Run workflow'로 바로 실행
     inputs:
       force:
@@ -26,6 +29,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main                  # 어느 브랜치에서 실행돼도 보낸 공고 기록은 main 기준
 
       # 아침 1회만 발송 (예약·수동 실행 모두 적용):
       #  - 오늘(KST) 이미 보냈으면 건너뜀
